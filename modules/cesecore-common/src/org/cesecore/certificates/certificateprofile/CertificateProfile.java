@@ -15,6 +15,9 @@ package org.cesecore.certificates.certificateprofile;
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.security.PublicKey;
+import java.security.KeyFactory;
+import java.security.GeneralSecurityException;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -40,6 +43,9 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.log4j.Logger;
+import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.ASN1Sequence;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.KeyPurposeId;
@@ -75,6 +81,7 @@ public class CertificateProfile extends UpgradeableDataHashMap implements Serial
     public static final String ROOTCAPROFILENAME = "ROOTCA";
     public static final String SUBCAPROFILENAME = "SUBCA";
     public static final String ENDUSERPROFILENAME = "ENDUSER";
+    public static final String OZMST_ALGORITHM2_KEY_OID = "1.2.860.3.15.2.1.2.1";
     public static final String OCSPSIGNERPROFILENAME = "OCSPSIGNER";
     public static final String SERVERPROFILENAME = "SERVER";
     public static final String SCEPENCRYPTORPROFILENAME = "SCEPENCRYPTOR";
@@ -3038,12 +3045,46 @@ public class CertificateProfile extends UpgradeableDataHashMap implements Serial
     }
     
     /**
+     * An explicit OZmSt profile must authorize both the algorithm and
+     * the exact configured curve OID. BC validates the encoded key
+     * against the administrator-supplied curve and hash profile.
+     */
+    private void verifyOzmstKey(final PublicKey publicKey) throws IllegalKeyException {
+        if (!getAvailableKeyAlgorithmsAsList().contains(OZMST_ALGORITHM2_KEY_OID)) {
+            throw new IllegalKeyException(intres.getLocalizedMessage("createcert.illegalkeyalgorithm", OZMST_ALGORITHM2_KEY_OID));
+        }
+        final String curve;
+        try {
+            final byte[] encoded = publicKey.getEncoded();
+            final SubjectPublicKeyInfo info = SubjectPublicKeyInfo.getInstance(encoded);
+            if (!OZMST_ALGORITHM2_KEY_OID.equals(info.getAlgorithm().getAlgorithm().getId())) {
+                throw new IllegalArgumentException("OZmSt key algorithm identifier differs");
+            }
+            final ASN1Sequence params = ASN1Sequence.getInstance(info.getAlgorithm().getParameters());
+            if (params.size() != 2) {
+                throw new IllegalArgumentException("Invalid explicit OZmSt key parameters");
+            }
+            curve = ASN1ObjectIdentifier.getInstance(params.getObjectAt(0)).getId();
+            ASN1ObjectIdentifier.getInstance(params.getObjectAt(1));
+            KeyFactory.getInstance(OZMST_ALGORITHM2_KEY_OID, "BC").generatePublic(new X509EncodedKeySpec(encoded));
+        } catch (GeneralSecurityException | RuntimeException ex) {
+            throw new IllegalKeyException(intres.getLocalizedMessage("createcert.unsupportedkeytype", OZMST_ALGORITHM2_KEY_OID));
+        }
+        if (!getAvailableEcCurvesAsList().contains(curve)) {
+            throw new IllegalKeyException(intres.getLocalizedMessage("createcert.illegaleccurve", curve));
+        }
+    }
+    /**
      * Checks that a public key fulfills the policy in the CertificateProfile
      *
      * @param publicKey PublicKey to verify
      * @throws IllegalKeyException if the PublicKey does not fulfill policy in CertificateProfile
      */
     public void verifyKey(final PublicKey publicKey) throws IllegalKeyException {
+        if (OZMST_ALGORITHM2_KEY_OID.equals(publicKey.getAlgorithm())) {
+            verifyOzmstKey(publicKey);
+            return;
+        }
         final String keyAlgorithm = AlgorithmTools.getKeyAlgorithm(publicKey);
         final int keyLength = KeyTools.getKeyLength(publicKey);
         if (log.isDebugEnabled()) {

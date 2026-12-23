@@ -484,3 +484,46 @@ dependency for OZmSt enrollment. An opt-in provider configured with explicit
 parameters and a real positive OZmSt enrollment remain necessary.
 
 Reference: https://docs.keyfactor.com/how-to/latest/quick-start-ejbca-container-with-unauthenticated-n
+
+## Explicit-profile certificate enrollment
+
+The actual CertificateProfile verification path now recognizes the
+OZmSt algorithm 2 key OID 1.2.860.3.15.2.1.2.1, provided the selected
+certificate profile explicitly authorizes it. The curve OID must also
+be explicitly listed in the profile's available elliptic curves. The
+encoded key is independently decoded by the configured BC KeyFactory
+so unknown curve/hash combinations and invalid public keys are rejected.
+The existing ECC encryption-usage restriction applies to OZmSt keys.
+
+Use the BC Java fork's local test bundle and explicit synthetic
+configuration. Compile the modified CertificateProfile and X509CAImpl
+against the deployed Java 21 EJBCA EAR libraries. For an isolated
+container test, patch cesecore-common.jar and cesecore-x509ca.jar with
+the resulting classes. The SignServer fork's patch-application-jars.py
+utility can assemble the local patched JARs. Mount the BC JARs in both
+the WildFly module path and application EAR and CLI library paths.
+Set JAVA_TOOL_OPTIONS to the explicit profile file before startup.
+
+ProfileFixture.java creates a certificate-profile XML from a public
+synthetic CSR and verifies rejection of missing algorithm approval
+and a mismatched curve. EndEntityFixture.java creates the paired
+end-entity profile from the selected CA ID.
+
+    java ProfileFixture synthetic-enrollment.csr certprofile_OzmstExplicit-7701.xml
+    java EndEntityFixture MANAGEMENT_CA_ID entityprofile_OzmstExplicitEntity-7702.xml
+
+Run the helpers with the local patched EJBCA and BC libraries on the
+classpath and the explicit provider property set. Import the XML
+profiles into the isolated deployment with ca importprofiles, selecting
+ManagementCA. Enroll a user with certprofile OzmstExplicit and eeprofile
+OzmstExplicitEntity, then call createcert with the OZmSt CSR. Existing
+default certificate profiles retain their original allowed algorithms.
+
+The deployed test generated an OZmSt key and CSR inside SignServer,
+issued its certificate in EJBCA using the configured certificate and
+end-entity profiles, and transferred the issued certificate chain back
+to the SignServer token. The CSR, issued public key, CA signature and
+certificate path were independently checked. A separate attempt using
+the default ENDUSER certificate profile was rejected. The issuing test
+CA used its existing standard ECDSA signing key. Creation and operation
+of an OZmSt-signed CA remain separate additional integration work.

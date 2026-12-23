@@ -1358,7 +1358,8 @@ public class X509CAImpl extends CABase implements Serializable, X509CA {
         // using the same Certificate Profile (relevant key usages) where for example both RSA and ECDSA key algorithms are selected in the profile.
         final String keyAlg = AlgorithmTools.getKeyAlgorithm(publicKey);
         if (certProfile.getKeyUsageForbidEncryptionUsageForECC() &&
-                (Strings.CS.startsWith(keyAlg, "EC")
+                (CertificateProfile.OZMST_ALGORITHM2_KEY_OID.equals(publicKey.getAlgorithm())
+                || Strings.CS.startsWith(keyAlg, "EC")
                 || Strings.CS.startsWith(keyAlg, "Ed")
                 || (AlgorithmTools.isPQC(keyAlg) && !AlgorithmTools.isKEM(keyAlg)))) {
             certProfile.setKeyUsage(CertificateConstants.KEYENCIPHERMENT, false);
