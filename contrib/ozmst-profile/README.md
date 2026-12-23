@@ -461,3 +461,26 @@ For native cross-library PKIX tests, the numbered complete CA CRL now
 includes signed Freshest CRL distribution information, allowing OpenSSL
 to select the supplied delta CRL. The Java exporter still validates the
 full corpus before completion; no network retrieval is needed.
+
+## Stock EJBCA deployed enrollment probe
+
+Run the local integration probe with PowerShell 7.4 or newer, Docker and
+a Java JDK with keytool:
+
+    pwsh -File contrib/ozmst-profile/test-stock-deployment.ps1
+
+The probe starts the official pinned EJBCA Community image in a disposable
+container with its network disabled and waits for ManagementCA. It issues
+an RSA end-entity certificate through the actual EJBCA CLI and compares the
+issued public key with the original CSR. It then submits a public synthetic
+OZmSt CSR from the existing fixture manifest. The stock application is expected
+to reject the request at the BC key factory for OID 1.2.860.3.15.2.1.2.1.
+The probe requires that no certificate is issued for the rejected request.
+Its local synthetic credentials and temporary key store are generated at
+runtime and removed after the probe. The container has no published ports.
+
+This establishes a deployed baseline and identifies the provider registration
+dependency for OZmSt enrollment. An opt-in provider configured with explicit
+parameters and a real positive OZmSt enrollment remain necessary.
+
+Reference: https://docs.keyfactor.com/how-to/latest/quick-start-ejbca-container-with-unauthenticated-n
