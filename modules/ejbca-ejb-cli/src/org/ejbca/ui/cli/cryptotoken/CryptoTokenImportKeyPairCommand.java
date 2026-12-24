@@ -39,6 +39,8 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.log4j.Logger;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.cesecore.authorization.AuthorizationDeniedException;
+import org.cesecore.certificates.ca.OzmstSignaturePolicy;
+import org.cesecore.certificates.certificateprofile.CertificateProfile;
 import org.cesecore.keys.token.CryptoTokenFactory;
 import org.cesecore.keys.token.CryptoTokenSessionRemote;
 import org.cesecore.keys.token.SoftCryptoToken;
@@ -145,7 +147,11 @@ public class CryptoTokenImportKeyPairCommand extends BaseCryptoTokenCommand {
 
             // Dummy certificate chain to hold keys
             final Certificate[] certchain = new Certificate[1];
-            final String signatureAlgorithm = getSignatureAlgorithm(keyAlgorithm + "-" + keySpec);
+            final boolean ozmst = CertificateProfile.OZMST_ALGORITHM2_KEY_OID.equals(keyAlgorithm);
+            if (ozmst && !OzmstSignaturePolicy.isConfigured(keySpec)) {
+                throw new InvalidKeySpecException("An explicitly configured numeric OZmSt signature OID is required as --key-spec");
+            }
+            final String signatureAlgorithm = ozmst ? keySpec : getSignatureAlgorithm(keyAlgorithm + "-" + keySpec);
 
             certchain[0] = SimpleCertGenerator.forTESTCaCert()
                     .setSubjectDn("CN=SignatureKeyHolder")
@@ -157,6 +163,10 @@ public class CryptoTokenImportKeyPairCommand extends BaseCryptoTokenCommand {
                     .setLdapOrder(true)
                     .generateCertificate();
 
+            if (ozmst) {
+                // Verify that the imported public and private keys match before storing.
+                certchain[0].verify(publicKey, BouncyCastleProvider.PROVIDER_NAME);
+            }
             keystore.setKeyEntry(alias, privateKey, privateKeyPass, certchain);
             byte[] ksBytes = KeyStoreTools.getAsByteArray(keystore, authCode);
             final Properties properties = currentCryptoToken.getProperties();
@@ -201,7 +211,8 @@ public class CryptoTokenImportKeyPairCommand extends BaseCryptoTokenCommand {
         privateKey = privateKey.replace(PRIV_KEY_FOOTER, StringUtils.EMPTY);
 
         final byte[] keyBytes = Base64.decode(privateKey.getBytes());
-        final KeyFactory kf = KeyFactory.getInstance(algorithm);
+        final KeyFactory kf = CertificateProfile.OZMST_ALGORITHM2_KEY_OID.equals(algorithm)
+                ? KeyFactory.getInstance(algorithm, java.security.Security.getProvider(BouncyCastleProvider.PROVIDER_NAME)) : KeyFactory.getInstance(algorithm);
         final PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(keyBytes);
         return kf.generatePrivate(spec);
     }
@@ -212,7 +223,8 @@ public class CryptoTokenImportKeyPairCommand extends BaseCryptoTokenCommand {
         publicKey = publicKey.replace("-----BEGIN PUBLIC KEY-----\n", StringUtils.EMPTY);
         publicKey = publicKey.replace("-----END PUBLIC KEY-----", StringUtils.EMPTY);
         final byte[] keyBytes = Base64.decode(publicKey.getBytes());
-        final KeyFactory kf = KeyFactory.getInstance(algorithm);
+        final KeyFactory kf = CertificateProfile.OZMST_ALGORITHM2_KEY_OID.equals(algorithm)
+                ? KeyFactory.getInstance(algorithm, java.security.Security.getProvider(BouncyCastleProvider.PROVIDER_NAME)) : KeyFactory.getInstance(algorithm);
         final X509EncodedKeySpec spec = new X509EncodedKeySpec(keyBytes);
         return kf.generatePublic(spec);
     }

@@ -53,6 +53,7 @@ import org.cesecore.authorization.AuthorizationDeniedException;
 import org.cesecore.certificates.ca.CAConstants;
 import org.cesecore.certificates.ca.CAExistsException;
 import org.cesecore.certificates.ca.CAInfo;
+import org.cesecore.certificates.ca.OzmstSignaturePolicy;
 import org.cesecore.certificates.ca.CVCCAInfo;
 import org.cesecore.certificates.ca.CaSessionRemote;
 import org.cesecore.certificates.ca.InvalidAlgorithmException;
@@ -591,7 +592,11 @@ public class CaInitCommand extends BaseCaAdminCommand {
             final PublicKey encryptionPublicKey = cryptoTokenManagementSession
                     .getPublicKey(getAuthenticationToken(), cryptoTokenId, caToken.getAliasFromPurpose(CATokenConstants.CAKEYPURPOSE_KEYENCRYPT))
                     .getPublicKey();
-            caToken.setEncryptionAlgorithm(AlgorithmTools.getEncSigAlgFromSigAlg(signAlg, encryptionPublicKey));
+            if (OzmstSignaturePolicy.isConfigured(signAlg) && encryptionPublicKey instanceof java.security.interfaces.RSAPublicKey) {
+                caToken.setEncryptionAlgorithm(AlgorithmConstants.SIGALG_SHA256_WITH_RSA);
+            } else {
+                caToken.setEncryptionAlgorithm(AlgorithmTools.getEncSigAlgFromSigAlg(signAlg, encryptionPublicKey));
+            }
 
 
             // Create the CA Info

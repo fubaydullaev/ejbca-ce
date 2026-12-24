@@ -1375,7 +1375,8 @@ public class X509CAImpl extends CABase implements Serializable, X509CA {
             sigAlg = certProfile.getSignatureAlgorithm();
         }
         // Check that the signature algorithm is one of the allowed ones
-        if (!StringTools.containsCaseInsensitive(AlgorithmConstants.AVAILABLE_SIGALGS, sigAlg)) {
+        if (!StringTools.containsCaseInsensitive(AlgorithmConstants.AVAILABLE_SIGALGS, sigAlg)
+                && !OzmstSignaturePolicy.isConfigured(sigAlg)) {
             final String msg = intres.getLocalizedMessage("createcert.invalidsignaturealg", sigAlg, ArrayUtils.toString(AlgorithmConstants.AVAILABLE_SIGALGS));
             throw new InvalidAlgorithmException(msg);
         }

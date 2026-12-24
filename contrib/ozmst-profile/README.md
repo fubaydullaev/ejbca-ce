@@ -527,3 +527,73 @@ certificate path were independently checked. A separate attempt using
 the default ENDUSER certificate profile was rejected. The issuing test
 CA used its existing standard ECDSA signing key. Creation and operation
 of an OZmSt-signed CA remain separate additional integration work.
+
+## OZmSt root CA signing and revocation
+
+The CA token and certificate issuance code accept a numeric OZmSt
+algorithm 2 signature OID only when the configured BC provider exposes
+the corresponding explicit signature service and the PKI identifier
+finder returns that OID with absent parameters. Key import requires
+the explicitly configured signature OID as the key specification and
+verifies that the private and public keys match before storing them.
+The normal RSA encryption/test key can remain a separate token alias.
+The CA certificate profile still controls the key algorithm and exact
+curve OID.
+
+Use the pinned isolated EJBCA image and the local BC deployment bundle
+described above. Compile OzmstSignaturePolicy, CABaseCommon and
+X509CAImpl into ca-patches/server against the existing certificate-profile
+patch and deployed server libraries. Compile CaInitCommand and
+CryptoTokenImportKeyPairCommand into ca-patches/cli against those
+classes and the actual CLI libraries. Extract the CLI distribution
+into app-stock/ejbca-cli-compile and run the local patch builder:
+
+    python -B patch-ca-jars.py BUNDLE_DIRECTORY
+
+Mount the resulting cesecore-common.jar and cesecore-x509ca.jar in
+the EAR library paths and cesecore-common.jar and ejbca-ejb-cli.jar
+in the CLI library paths. The prior profile authorization changes
+are included through the app-patches JARs. Keep the replacement BC
+JARs and the explicit profile JVM property in both classpaths.
+
+RootCaFixture.java generates a disposable root key pair, an independent
+leaf CSR and the two certificate-profile XML files using the configured
+synthetic profile. Import the root certificate profile before creation.
+With the fixture files placed in the isolated container, use a software
+crypto token and a separate RSA default key:
+
+    ejbca.sh cryptotoken create --token OzmstRootToken --pin <test-pin> --autoactivate true --type SoftCryptoToken
+    ejbca.sh cryptotoken generatekey --token OzmstRootToken --alias defaultKey --keyspec 2048
+    ejbca.sh cryptotoken importkeypair --token OzmstRootToken --alias ozmstSign --privkey-file /tmp/fixture/root-signing-private.pem --pubkey-file /tmp/fixture/root-signing-public.pem --key-algorithm 1.2.860.3.15.2.1.2.1 --key-spec 1.2.860.3.15.2.1.2.2.2.2 --auth-code <test-pin> --privkey-pass <test-pin>
+    ejbca.sh ca init --caname OzmstRootCA --dn CN=OzmstRootCA --tokenName OzmstRootToken --tokenPass <test-pin> --tokenprop /tmp/fixture/ca-token.properties -v 3 --policy null -s 1.2.860.3.15.2.1.2.2.2.2 -certprofile OzmstRoot
+
+The token properties name ozmstSign for certSignKey and crlSignKey
+and defaultKey for defaultKey, keyEncryptKey and testKey. The initial
+CRL is published when the CA is initialized. Import the leaf profile
+and use EndEntityFixture with the new CA ID and certificate profile ID
+7712. Enroll and issue the first leaf using createcert. Download the root,
+leaf and initial complete CRL. Revoke the leaf, run ca createcrl and
+download the new complete CRL. To test the delta path, set
+deltaCRLPeriod to 3600000, save the newest complete base CRL, create a
+new independent CSR with RootCaFixture's delta-leaf mode, issue and
+revoke it, then run ca createcrl -delta and ca getcrl -delta.
+
+VerifyRootCaDeployment.java checks the root, issued leaf and CSR,
+the complete CRL signatures, and the accepted and revoked PKIX
+paths. When the delta files are present it also verifies the
+complete-plus-delta path. Pass the directory containing the public
+outputs, named ozmst-root-ca.pem, ozmst-root-leaf.pem,
+root-leaf-request.csr, ozmst-initial.crl, ozmst-revoked.crl and, for the
+delta checks, ozmst-delta-base.crl, ozmst-delta.crl,
+ozmst-delta-leaf.pem and delta-leaf-request.csr.
+
+    python -B verify_root_ca_native.py RESULT_DIRECTORY EXPLICIT_DIGEST_DLL
+
+The native verifier checks the public CSR and certificate signatures,
+the complete and delta CRL signatures, the revoked serials and reason,
+and tamper rejection, using the independent digest and EC arithmetic.
+The deployed CA created its self-signed OZmSt root, issued two OZmSt
+leaves and signed complete CRLs 1 through 3 and delta CRL 4. The default
+key stayed separate. The CLI rejected an unregistered signature OID
+and an imported key pair whose public and private keys differed.
+These are explicit synthetic deployment tests using an imported CA key.

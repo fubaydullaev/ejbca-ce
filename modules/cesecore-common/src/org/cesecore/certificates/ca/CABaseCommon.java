@@ -368,7 +368,8 @@ public abstract class CABaseCommon extends UpgradeableDataHashMap implements CAC
         // things like a NulLCryptoToken does not have signature algorithms
         final String sigAlg = catoken.getSignatureAlgorithm();
         if (StringUtils.isNotEmpty(sigAlg)) {
-            if (!StringTools.containsCaseInsensitive(AlgorithmConstants.AVAILABLE_SIGALGS, sigAlg)) {
+            if (!StringTools.containsCaseInsensitive(AlgorithmConstants.AVAILABLE_SIGALGS, sigAlg)
+                    && !OzmstSignaturePolicy.isConfigured(sigAlg)) {
                 final String msg = intres.getLocalizedMessage("createcert.invalidsignaturealg", sigAlg, ArrayUtils.toString(AlgorithmConstants.AVAILABLE_SIGALGS));
                 throw new InvalidAlgorithmException(msg);
             }
