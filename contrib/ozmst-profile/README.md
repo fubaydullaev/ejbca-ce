@@ -698,3 +698,24 @@ the new complete CRL before revocation, even with both anchors present.
 That provider-specific case remains open. This test assumes explicit
 trust in both public roots and does not establish trust in a new root
 from its subject name.
+
+### BC PKIX with a rollover link certificate
+
+For the BC path test, save the public link certificate from the same
+renewal (CA administration, link certificate export, or the deployment
+API CAAdminSessionRemote.getLatestLinkCertificate(caId)) as link.der
+in the results directory. The certificate carries the new signing key
+and is signed by the original CA. Keep the old and new self-signed
+certificates in their separate files. Use an isolated test instance and
+run the preceding verification with the additional flag:
+
+    java -Dorg.bouncycastle.ozmst.algorithm2.config=synthetic-profiles.properties -cp "<provider-classpath>" VerifyRotationRevocation.java RESULTS_DIRECTORY --linked
+
+The BC PKIX check trusts only the original root for the previous leaf.
+It supplies the replacement self-signed certificate as a store candidate.
+Without the link, CRL 3 failed signature validation for this path.
+With the link, the same leaf passed with CRL 3 and failed with REVOKED
+at index 0 for CRL 4. The verifier independently checks the key compromise
+entry, the link signature and its binding to the replacement key.
+The SUN checks still run using their original dual-anchor configuration.
+Use fresh results within certificate and CRL validity windows.

@@ -3,6 +3,7 @@ import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.Security;
+import java.security.SignatureException;
 import java.security.cert.CRLReason;
 import java.security.cert.CertPathValidator;
 import java.security.cert.CertPathValidatorException;
@@ -46,6 +47,31 @@ public final class VerifyRotationRevocation {
         return ASN1Integer.getInstance(ASN1OctetString.getInstance(crl.getExtensionValue("2.5.29.20")).getOctets()).getValue();
     }
 
+    private void checkRollover(X509Certificate issuer, X509Certificate leaf, X509CRL crl, X509Certificate replacement,
+            X509Certificate link, boolean revoked) throws Exception {
+        PKIXParameters policy = new PKIXParameters(Collections.singleton(new TrustAnchor(issuer, null)));
+        policy.setSigProvider("BC");
+        policy.setRevocationEnabled(true);
+        policy.addCertStore(CertStore.getInstance("Collection", new CollectionCertStoreParameters(
+                link == null ? Arrays.asList(crl, replacement, issuer) : Arrays.asList(crl, replacement, issuer, link))));
+        try {
+            CertPathValidator.getInstance("PKIX", "BC").validate(factory.generateCertPath(Collections.singletonList(leaf)), policy);
+            if (revoked || link == null) {
+                throw new IllegalStateException("Unexpected previous leaf acceptance");
+            }
+        } catch (CertPathValidatorException failure) {
+            if (link == null && failure.getReason() == CertPathValidatorException.BasicReason.UNSPECIFIED
+                    && failure.getCause() instanceof SignatureException) {
+                System.out.println("Replacement self-signed certificate alone could not authenticate the CRL under the old anchor");
+                return;
+            }
+            if (!revoked || failure.getReason() != CertPathValidatorException.BasicReason.REVOKED || failure.getIndex() != 0) {
+                throw failure;
+            }
+            System.out.println("BC PKIX verified the linked signer and rejected the revoked previous leaf");
+        }
+    }
+
     private void validate(X509Certificate issuer, X509Certificate leaf, X509CRL crl, X509Certificate signer)
             throws Exception {
         PKIXParameters policy = new PKIXParameters(new HashSet<>(Arrays.asList(new TrustAnchor(issuer, null), new TrustAnchor(signer, null))));
@@ -55,7 +81,7 @@ public final class VerifyRotationRevocation {
         CertPathValidator.getInstance("PKIX", "SUN").validate(factory.generateCertPath(Collections.singletonList(leaf)), policy);
     }
 
-    private void check() throws Exception {
+    private void check(boolean linked) throws Exception {
         X509Certificate oldRoot = read("old.pem");
         X509Certificate newRoot = read("new.pem");
         X509Certificate previous = read("PreviousLeaf.pem");
@@ -83,6 +109,16 @@ public final class VerifyRotationRevocation {
         validate(newRoot, current, after, newRoot);
         System.out.println("Verified CRLs " + number(initial) + ", " + number(before) + ", " + number(after)
                 + " and current-key validation before and after revocation");
+        if (linked) {
+            X509Certificate link = read("link.der");
+            link.verify(oldRoot.getPublicKey(), "BC");
+            if (!Arrays.equals(link.getPublicKey().getEncoded(), newRoot.getPublicKey().getEncoded())) {
+                throw new IllegalStateException("Link does not certify replacement key");
+            }
+            checkRollover(oldRoot, previous, before, newRoot, null, false);
+            checkRollover(oldRoot, previous, before, newRoot, link, false);
+            checkRollover(oldRoot, previous, after, newRoot, link, true);
+        }
         // Both self-signed roots are independently trusted in this synthetic deployment.
         validate(oldRoot, previous, before, newRoot);
         try {
@@ -108,6 +144,9 @@ public final class VerifyRotationRevocation {
 
     public static void main(String[] args) throws Exception {
         Security.addProvider(new BouncyCastleProvider());
-        new VerifyRotationRevocation(Path.of(args[0])).check();
+        if (args.length != 1 && (args.length != 2 || !"--linked".equals(args[1]))) {
+            throw new IllegalArgumentException("Expected results directory and optional --linked flag");
+        }
+        new VerifyRotationRevocation(Path.of(args[0])).check(args.length == 2);
     }
 }
