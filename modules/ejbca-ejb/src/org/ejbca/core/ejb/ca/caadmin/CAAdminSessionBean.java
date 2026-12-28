@@ -65,6 +65,7 @@ import com.keyfactor.util.crypto.algorithm.AlgorithmTools;
 import com.keyfactor.util.keys.KeyStoreTools;
 import com.keyfactor.util.keys.KeyTools;
 import com.keyfactor.util.keys.token.BaseCryptoToken;
+import com.keyfactor.util.keys.token.KeyGenParams;
 import com.keyfactor.util.keys.token.CryptoToken;
 import com.keyfactor.util.keys.token.CryptoTokenAuthenticationFailedException;
 import com.keyfactor.util.keys.token.CryptoTokenOfflineException;
@@ -75,6 +76,9 @@ import org.apache.commons.lang3.IntegerRange;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.log4j.Logger;
+import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.ASN1Sequence;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.its.ITSCertificate;
 import org.bouncycastle.jce.X509KeyUsage;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
@@ -102,6 +106,7 @@ import org.cesecore.authorization.control.StandardRules;
 import org.cesecore.certificate.ca.its.ECA;
 import org.cesecore.certificate.ca.its.region.ItsGeographicRegion;
 import org.cesecore.certificates.ca.ApprovalRequestType;
+import org.cesecore.certificates.ca.OzmstSignaturePolicy;
 import org.cesecore.certificates.ca.CA;
 import org.cesecore.certificates.ca.CACommon;
 import org.cesecore.certificates.ca.CAConstants;
@@ -2122,8 +2127,26 @@ public class CAAdminSessionBean implements CAAdminSessionLocal, CAAdminSessionRe
             if (cryptoTokenManagementSession.getKeyPairInfo(authenticationToken, cryptoTokenId, nextSignKeyAlias) == null) {
                 // Ok.. No such key..
                 try {
-                    cryptoTokenManagementSession.createKeyPairWithSameKeySpec(authenticationToken, cryptoTokenId, currentSignKeyAlias,
-                            nextSignKeyAlias);
+                    final String signature = caToken.getSignatureAlgorithm();
+                    if (OzmstSignaturePolicy.isConfigured(signature)) {
+                        // The generic EC specification lookup loses the explicit OZmSt named curve.
+                        final PublicKey signingKey = cryptoTokenSession.getCryptoToken(cryptoTokenId).getPublicKey(currentSignKeyAlias);
+                        final SubjectPublicKeyInfo info = SubjectPublicKeyInfo.getInstance(signingKey.getEncoded());
+                        if (!CertificateProfile.OZMST_ALGORITHM2_KEY_OID.equals(info.getAlgorithm().getAlgorithm().getId())) {
+                            throw new InvalidKeyException("Unexpected OZmSt CA signing key type");
+                        }
+                        final ASN1Sequence parameters = ASN1Sequence.getInstance(info.getAlgorithm().getParameters());
+                        if (parameters == null || parameters.size() != 2) {
+                            throw new InvalidKeyException("Expected explicit OZmSt curve and digest identifiers");
+                        }
+                        final String curve = ASN1ObjectIdentifier.getInstance(parameters.getObjectAt(0)).getId();
+                        final String specification = OzmstSignaturePolicy.softwareKeySpecification(curve, signature);
+                        cryptoTokenManagementSession.createKeyPair(authenticationToken, cryptoTokenId, nextSignKeyAlias,
+                                KeyGenParams.builder(specification).build());
+                    } else {
+                        cryptoTokenManagementSession.createKeyPairWithSameKeySpec(authenticationToken, cryptoTokenId, currentSignKeyAlias,
+                                nextSignKeyAlias);
+                    }
                     // Audit log CA key generation
                     logAuditEvent(
                             EventTypes.CA_KEYGEN, EventStatus.SUCCESS,
@@ -2259,7 +2282,22 @@ public class CAAdminSessionBean implements CAAdminSessionLocal, CAAdminSessionRe
             final CAToken caToken = ca.getCAToken();
             final CryptoToken cryptoToken = cryptoTokenSession.getCryptoToken(caToken.getCryptoTokenId());
             final String currentSignKeyAlias = caToken.getAliasFromPurpose(CATokenConstants.CAKEYPURPOSE_CRLSIGN);
-            cryptoToken.testKeyPair(nextSignKeyAlias);
+            if (cryptoToken.isInstanceOf(SoftCryptoToken.class) && OzmstSignaturePolicy.isConfigured(caToken.getSignatureAlgorithm())) {
+                // Prove possession using the configured signature before changing the active alias.
+                final Signature proof = Signature.getInstance(caToken.getSignatureAlgorithm(), cryptoToken.getSignProviderName());
+                final byte[] challenge = new byte[32];
+                new java.security.SecureRandom().nextBytes(challenge);
+                proof.initSign(cryptoToken.getPrivateKey(nextSignKeyAlias));
+                proof.update(challenge);
+                final byte[] signatureBytes = proof.sign();
+                proof.initVerify(cryptoToken.getPublicKey(nextSignKeyAlias));
+                proof.update(challenge);
+                if (!proof.verify(signatureBytes)) {
+                    throw new InvalidKeyException("OZmSt renewal signing key pair verification failed");
+                }
+            } else {
+                cryptoToken.testKeyPair(nextSignKeyAlias);
+            }
             caToken.setNextCertSignKey(nextSignKeyAlias);
             // Activate the next signing key(s) and generate audit log
             caToken.activateNextSignKey();

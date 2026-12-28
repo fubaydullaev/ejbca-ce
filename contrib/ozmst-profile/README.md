@@ -630,3 +630,27 @@ already existed. An unused alias with --key-usage ENCRYPT also failed.
 The CA could still issue CRL 2. Generating an additional alias does
 not switch the active CA key. These tests use synthetic parameters
 and cover software tokens only.
+
+### Software CA signing-key rotation
+
+On a disposable synthetic CA from the preceding example, save the original
+public certificate before renewal. Use a disposable PIN containing separators
+for this test. The CLI tries password decryption on tokenPass and can report
+a decryption error for a plaintext hexadecimal value of length 32.
+
+    ejbca.sh ca renewca --caname OzmstRootCA -R
+    ejbca.sh ca getcacert --caname OzmstRootCA -f /tmp/renewed.pem
+    ejbca.sh ca createcrl --caname OzmstRootCA
+    ejbca.sh ca getcrl --caname OzmstRootCA -f /tmp/rotated.crl
+
+Copy just the public roots and DER CRL to the verification directory.
+Use the configured fork provider and its dependencies on the class path.
+
+    java -Dorg.bouncycastle.ozmst.algorithm2.config=synthetic-profiles.properties -cp "<provider-classpath>" VerifySoftRotation.java native-root.pem renewed.pem rotated.crl
+
+The test verifies each root self-signature, different public keys and
+serials, unchanged subject, key parameters and signature OID, and CRL
+verification with the new key only. The isolated deployment produced
+CRL 3 after rotation. The synthetic test covers an in-place self-signed
+software CA renewal. External CA rollover and hardware tokens require
+separate verification.
