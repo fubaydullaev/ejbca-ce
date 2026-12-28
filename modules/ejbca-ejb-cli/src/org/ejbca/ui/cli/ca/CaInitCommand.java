@@ -563,10 +563,14 @@ public class CaInitCommand extends BaseCaAdminCommand {
                     }
                 }
                 try {
-                    cryptoTokenManagementSession.createKeyPair(getAuthenticationToken(), cryptoTokenId, signKeyAlias, KeyGenParams.builder(keyspec).build());
+                    final String signingKeySpec = OzmstSignaturePolicy.softwareKeySpecification(keyspec, signAlg);
+                    cryptoTokenManagementSession.createKeyPair(getAuthenticationToken(), cryptoTokenId, signKeyAlias,
+                            KeyGenParams.builder(signingKeySpec).build());
                     if (altSignAlg != null) {
                         final String altSignKeyAlias = caToken.getAliasFromPurpose(CATokenConstants.CAKEYPUPROSE_ALTERNATIVE_CERTSIGN);
-                        cryptoTokenManagementSession.createKeyPair(getAuthenticationToken(), cryptoTokenId, altSignKeyAlias, KeyGenParams.builder(altKeyspec).build());
+                        final String alternativeKeySpec = OzmstSignaturePolicy.softwareKeySpecification(altKeyspec, altSignAlg);
+                        cryptoTokenManagementSession.createKeyPair(getAuthenticationToken(), cryptoTokenId, altSignKeyAlias,
+                                KeyGenParams.builder(alternativeKeySpec).build());
                     }
                 } catch (InvalidAlgorithmParameterException e) {
                     log.error(keyspec + " was not a valid alias: " + e.getMessage());

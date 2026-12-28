@@ -597,3 +597,36 @@ leaves and signed complete CRLs 1 through 3 and delta CRL 4. The default
 key stayed separate. The CLI rejected an unregistered signature OID
 and an imported key pair whose public and private keys differed.
 These are explicit synthetic deployment tests using an imported CA key.
+
+### Native software-token signing keys
+
+The soft-token CA initialization path can generate the algorithm 2 signing
+key inside the server. Install the explicit synthetic provider configuration
+above and import the OzmstRoot profile into a disposable instance. Use a
+fresh test-only token PIN. The CLI can log its arguments, so keep test
+logs private.
+
+    ejbca.sh ca init --caname OzmstRootCA --dn CN=OzmstRootCA --tokenName OzmstNativeToken --tokenType soft --tokenPass <test-pin> -v 3 --policy null -s 1.2.860.3.15.2.1.2.2.2.2 --keyspec 1.2.860.3.15.2.1.2.1.1 -certprofile OzmstRoot
+    ejbca.sh ca getcacert --caname OzmstRootCA -f /tmp/native-root.pem
+
+After a full server restart with the same database, wait for the application
+to finish deployment. Generate a new CRL and check its signature against
+the saved public root. The isolated deployment verified the self-signature
+and CRL number 2 under the same public key after restart.
+
+    ejbca.sh ca createcrl --caname OzmstRootCA
+    ejbca.sh ca getcrl --caname OzmstRootCA -f /tmp/after.crl
+
+For a separate signing alias, the software token accepts an explicit
+OZMST2:<curve OID>:<signature OID> specification. The standalone CLI
+uses the SIGN template by default.
+
+    ejbca.sh cryptotoken generatekey --token OzmstNativeToken --alias rotationTest --keyspec OZMST2:1.2.860.3.15.2.1.2.1.1:1.2.860.3.15.2.1.2.2.2.2
+
+On a fresh deployment, replacing the last curve arc with 99 or the last
+signature arc with 99 failed before the valid command succeeded under
+the same alias. Repeating the valid command failed because the alias
+already existed. An unused alias with --key-usage ENCRYPT also failed.
+The CA could still issue CRL 2. Generating an additional alias does
+not switch the active CA key. These tests use synthetic parameters
+and cover software tokens only.

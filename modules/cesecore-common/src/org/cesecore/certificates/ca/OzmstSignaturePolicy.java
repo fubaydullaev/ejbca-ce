@@ -13,6 +13,13 @@ public final class OzmstSignaturePolicy {
     private static final ASN1ObjectIdentifier SIGNATURE_ROOT =
             new ASN1ObjectIdentifier("1.2.860.3.15.2.1.2.2.2");
 
+    public static final String KEY_GENERATION_PREFIX = "OZMST2:";
+
+    public static String softwareKeySpecification(final String keySpecification, final String signatureAlgorithm) {
+        return isConfigured(signatureAlgorithm)
+                ? KEY_GENERATION_PREFIX + keySpecification + ":" + signatureAlgorithm : keySpecification;
+    }
+
     private OzmstSignaturePolicy() {
     }
 

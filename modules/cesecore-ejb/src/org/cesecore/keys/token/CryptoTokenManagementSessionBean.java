@@ -917,18 +917,23 @@ public class CryptoTokenManagementSessionBean implements CryptoTokenManagementSe
         } else {
             keySpecification = keyGenParams.getKeySpecification();
         }
-        // Check if keySpec is valid
-        KeyTools.checkValidKeyLength(keySpecification);
+        final boolean ozmst = OzmstSoftKeyGeneration.isRequested(keySpecification);
+        if (!ozmst) {
+            KeyTools.checkValidKeyLength(keySpecification);
+        }
         // Audit log before generation. If the token is an HSM the merge will not make a difference.
         final Map<String, Object> details = new LinkedHashMap<>();
         details.put("msg", "Generated new keypair in CryptoToken " + cryptoTokenId);
         details.put("keyAlias", alias);
         details.put("keySpecification", keySpecification);
-        // Generate key pair
-        cryptoToken.generateKeyPair(KeyGenParams.builder(keyGenParams).setKeySpecification(keySpecification).build(), alias);
-        // We don't want to test CP5 keys on creation since they're not authorized yet (would fail).
-        if (!cryptoToken.getConcreteClass().getName().equals(CryptoTokenFactory.JACKNJI_NAME)) {
-            cryptoToken.testKeyPair(alias);
+        if (ozmst) {
+            OzmstSoftKeyGeneration.generate(cryptoToken, keyGenParams, alias);
+        } else {
+            cryptoToken.generateKeyPair(KeyGenParams.builder(keyGenParams).setKeySpecification(keySpecification).build(), alias);
+            // We don't want to test CP5 keys on creation since they're not authorized yet (would fail).
+            if (!cryptoToken.getConcreteClass().getName().equals(CryptoTokenFactory.JACKNJI_NAME)) {
+                cryptoToken.testKeyPair(alias);
+            }
         }
         // Merge is important for soft tokens where the data is persisted in the database, but will also update lastUpdate
         try {
