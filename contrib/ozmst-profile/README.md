@@ -654,3 +654,21 @@ verification with the new key only. The isolated deployment produced
 CRL 3 after rotation. The synthetic test covers an in-place self-signed
 software CA renewal. External CA rollover and hardware tokens require
 separate verification.
+
+### Post-restart enrollment after rotation
+
+Restart the isolated server after copying the two public roots and before
+generating the next complete CRL. Wait for the CA to appear in ca listcas.
+Use the OzmstRootLeaf and OzmstRootEntity profiles for this CA and a fresh
+test user with a user-generated key. Enroll the synthetic CSR using
+createcert. Supply two additional arguments to the rotation verifier,
+the issued certificate and the original PEM CSR.
+
+    java -Dorg.bouncycastle.ozmst.algorithm2.config=synthetic-profiles.properties -cp "<provider-classpath>" VerifySoftRotation.java native-root.pem renewed.pem rotated.crl new-leaf.pem root-leaf-request.csr
+
+The isolated deployment signed CRL 3 and issued the leaf after restart.
+The verifier checked the CSR signature and public-key binding, rejected
+the former CA key for the leaf and CRL, and validated the leaf against the
+renewed trust anchor with CRL checking enabled. Passing the other synthetic
+CSR (delta-leaf-request.csr) failed the enrollment check. The three-file
+mode remains available for deployments testing just root and CRL rotation.
