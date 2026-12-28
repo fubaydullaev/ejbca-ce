@@ -719,3 +719,13 @@ at index 0 for CRL 4. The verifier independently checks the key compromise
 entry, the link signature and its binding to the replacement key.
 The SUN checks still run using their original dual-anchor configuration.
 Use fresh results within certificate and CRL validity windows.
+
+For an additional same-name negative control supply a second, independently
+generated synthetic CA directory after --linked. It must contain new.pem,
+CurrentLeaf.pem and before.crl from a different key rotation with the same
+issuer DN and overlapping CRL validity. The test uses the primary after.crl
+thisUpdate as the historical evaluation time. It verifies the unrelated CA
+and leaf under their own anchor, then requires BC PKIX to reject the foreign
+CRL under the original anchor even with the genuine link present.
+
+    java -Dorg.bouncycastle.ozmst.algorithm2.config=synthetic-profiles.properties -cp "<provider-classpath>" VerifyRotationRevocation.java RESULTS_DIRECTORY --linked UNRELATED_DIRECTORY
