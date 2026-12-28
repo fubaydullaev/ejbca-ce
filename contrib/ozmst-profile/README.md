@@ -672,3 +672,29 @@ the former CA key for the leaf and CRL, and validated the leaf against the
 renewed trust anchor with CRL checking enabled. Passing the other synthetic
 CSR (delta-leaf-request.csr) failed the enrollment check. The three-file
 mode remains available for deployments testing just root and CRL rotation.
+
+### Complete CRLs across a signing-key change
+
+Use two independently trusted synthetic roots with the same subject.
+Save the original root as old.pem and its initial complete CRL as
+initial.crl. Issue PreviousLeaf.pem under the original key using the
+root-leaf-request CSR. Run ca renewca --caname OzmstRootCA -R, save
+new.pem and issue CurrentLeaf.pem using the delta-leaf-request CSR.
+Generate a complete CRL with ca createcrl and save it as before.crl.
+Run ra revokeendentity --username PreviousLeaf -r 1, create a fresh
+complete CRL and save it as after.crl. Use PEM certificates and DER CRLs.
+
+    java -Dorg.bouncycastle.ozmst.algorithm2.config=synthetic-profiles.properties -cp "<provider-classpath>" VerifyRotationRevocation.java RESULTS_DIRECTORY
+
+The verifier uses the SUN PKIX validator with BC signature services in
+an isolated runtime. Only the selected complete CRL is supplied for
+each validation. With the previous root alone the new CRL signer could
+not be authenticated. With both roots provisioned, the old leaf passed
+before revocation and subsequently failed specifically for key compromise.
+The current leaf passed both checks. CRL numbers were 1, 3 and 4.
+
+The BC PKIX validator reported "Cannot verify CRL" on the old leaf with
+the new complete CRL before revocation, even with both anchors present.
+That provider-specific case remains open. This test assumes explicit
+trust in both public roots and does not establish trust in a new root
+from its subject name.
