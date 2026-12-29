@@ -747,3 +747,24 @@ revocation and valid paths. The 820 rollover checks exercise named direct
 and delegated lists. Both use offline evidence through PkixPolicyValidator.
 These commands exercise the profile adapter. They do not deploy a server
 or enable an online distribution point.
+
+## Live CRL Store distribution
+
+Use a fresh isolated EJBCA container with the explicit synthetic root
+described above. Keep the initial complete list (1), generate a second
+complete list (2), then generate delta 3 against base 2. Export with
+ca getcacert and ca getcrl (including -delta for the last list).
+Place the public exports root.pem, initial.crl, complete.crl and delta.crl
+in a separate evidence directory. The provider directory contains
+bcprov.jar, bcutil.jar, bcpkix.jar and synthetic-profiles.properties.
+
+    ./test-crlstore.ps1 -Container TEST_CONTAINER -PublicDir EVIDENCE -ProviderDir PROVIDER
+
+Use PowerShell 7.4+ and JDK 21. The verifier checks signatures, issuer,
+numbers and the critical delta indicator before comparing DER exports
+with HTTP results. The issuer index is ordinary Base64 percent-encoded
+for the servlet. The current complete and delta queries and numbered
+queries must match byte for byte. Missing number 99 must give an empty
+204 response. The test uses a self-signed TLS endpoint on container
+loopback with Docker network mode none. It tests distribution, while
+VerifyRootCaDeployment checks leaf status and revocation reasons.
