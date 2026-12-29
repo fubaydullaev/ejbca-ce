@@ -40,6 +40,17 @@ function Enroll([string]$leaf,[string]$user,[string]$subject,[string]$output,[sw
     } elseif($status){throw 'Control leaf issuance failed'}
 }
 
+function Assert-RejectedList([switch]$Delta) {
+    $cmd=@('ca','createcrl','--caname','OzmstRootCA')
+    if($Delta){$cmd+='-delta'}
+    $crl=docker exec $en $eccli @cmd 2>&1
+    $code=$LASTEXITCODE
+    if(!$code -or !($crl -match 'Cannot verify the signature of the CRL')){
+        throw "Required explicit CRL rejection with a nonzero exit. Received $code"
+    }
+    "Rejected alternate signer (delta=$Delta) with exit $code"
+}
+
 try {
     New-Item -ItemType Directory $d | Out-Null
     javac -proc:none -cp "$cpdir\ejbca-ejb-cli.jar;$ecp;$CliLib\*" -d $d "$src/BaseCaAdminCommand.java" "$src/CaCreateCrlCommand.java" "$ec/EndEntityFixture.java" "$ec/RootCaFixture.java" "$ec/VerifyCaSignerBinding.java"
@@ -113,19 +124,30 @@ Enroll root OzmstRootEndEntity OzmstRootEndEntity root-leaf.pem
 RunCa ca changecatoken --caname OzmstRootCA --cryptotoken SyntheticAlternateB --execute
 Enroll delta OzmstDeltaLeaf OzmstDeltaLeaf wrong.pem -Negative
 'Alternate signing key rejected for certificate'
-$crl=docker exec $en $eccli ca createcrl --caname OzmstRootCA 2>&1
-$code=$LASTEXITCODE
-if(!$code -or !($crl -match 'Cannot verify the signature of the CRL')){
-    throw "Required explicit CRL rejection with a nonzero exit. Received $code"
-}
-"Alternate CRL signer rejected with exit $code"
+Assert-RejectedList
 RunCa ca getcrl OzmstRootCA /tmp/fixture/during.crl
 RunCa ca changecatoken --caname OzmstRootCA --cryptotoken OzmstRootToken --execute
 Enroll delta RestoredTestLeaf OzmstDeltaLeaf restored-leaf.pem
 RunCa ca createcrl --caname OzmstRootCA
 RunCa ca getcrl OzmstRootCA /tmp/fixture/restored.crl
+
+# Establish signed evidence before testing a second, delta-only failure.
+RunCa ca editca OzmstRootCA deltaCRLPeriod 3600000
+RunCa ra revokeendentity --username OzmstRootEndEntity -r 1
+RunCa ca createcrl --caname OzmstRootCA -delta
+RunCa ca getcrl OzmstRootCA /tmp/fixture/before-delta.crl -delta
+RunCa ra revokeendentity --username RestoredTestLeaf -r 1
+RunCa ca changecatoken --caname OzmstRootCA --cryptotoken SyntheticAlternateB --execute
+Assert-RejectedList -Delta
+RunCa ca getcrl OzmstRootCA /tmp/fixture/during-delta.crl -delta
+RunCa ca getcrl OzmstRootCA /tmp/fixture/during-base.crl
+RunCa ca changecatoken --caname OzmstRootCA --cryptotoken OzmstRootToken --execute
+RunCa ca createcrl --caname OzmstRootCA -delta
+RunCa ca getcrl OzmstRootCA /tmp/fixture/restored-delta.crl -delta
+RunCa ca getcrl OzmstRootCA /tmp/fixture/final-base.crl
 Copy-Item "$other\root-signing-public.pem" "$d\alternate.pem"
-foreach($file in 'root.pem','root-leaf.pem','restored-leaf.pem','initial.crl','during.crl','restored.crl'){
+foreach($file in 'root.pem','root-leaf.pem','restored-leaf.pem','initial.crl','during.crl','restored.crl',
+        'before-delta.crl','during-delta.crl','restored-delta.crl','during-base.crl','final-base.crl'){
     docker exec $en cat "/tmp/fixture/$file" > "$d\$file"
     if($LASTEXITCODE){throw "Missing public artifact $file"}
 }

@@ -810,3 +810,13 @@ token must issue the previously rejected CSR under a fresh test enrollment
 and create list 2. The offline verifier checks both requests, leaf keys,
 issuers, signature OIDs, signature validity and the list sequence 1, 1, 2.
 The fixture keys are local and ephemeral. This is software-token evidence.
+
+The same deployment also tests delta publication. After complete list 2
+it revokes the first leaf for key compromise and generates delta 3.
+A second revocation is pending when the CA switches tokens. The delta
+command must report a signature failure with a nonzero status. The latest
+delta must remain byte-identical to list 3. After restoring the CA token,
+delta 4 must contain both revocations and the complete list must remain
+byte-identical to list 2. The verifier checks both signer keys, the
+critical base indicator, the two distinct serials and both reason codes.
+The evidence comes from the deployed CLI's latest-list queries.

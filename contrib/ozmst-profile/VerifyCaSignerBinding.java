@@ -41,7 +41,9 @@ public final class VerifyCaSignerBinding {
                 || Arrays.equals(ca.getPublicKey().getEncoded(), other.getEncoded())) {
             throw new IllegalStateException("Expected distinct test signers");
         }
+        var leaves = new java.util.ArrayList<X509Certificate>();
         for (String stage : new String[]{"root", "restored"}) {
+
             X509Certificate leaf;
             try (InputStream input = Files.newInputStream(dir.resolve(stage + "-leaf.pem"))) {
                 leaf = (X509Certificate)cf.generateCertificate(input);
@@ -55,6 +57,7 @@ public final class VerifyCaSignerBinding {
                 throw new IllegalStateException("Unexpected issuance for " + stage);
             }
             leaf.verify(ca.getPublicKey(), bc);
+            leaves.add(leaf);
             try {
                 leaf.verify(other, bc);
                 throw new IllegalStateException("Alternate key verified " + stage);
@@ -65,8 +68,19 @@ public final class VerifyCaSignerBinding {
         if (Files.mismatch(dir.resolve("initial.crl"), dir.resolve("during.crl")) != -1) {
             throw new IllegalStateException("Published CRL changed during mismatch");
         }
+        if (leaves.size() != 2 || leaves.get(0).getSerialNumber().equals(leaves.get(1).getSerialNumber())) {
+            throw new IllegalStateException("Expected two distinct leaf serials");
+        }
+        if (Files.mismatch(dir.resolve("before-delta.crl"), dir.resolve("during-delta.crl")) != -1) {
+            throw new IllegalStateException("Published delta changed during signer mismatch");
+        }
+        for (String file : new String[]{"during-base.crl", "final-base.crl"}) {
+            if (Files.mismatch(dir.resolve("restored.crl"), dir.resolve(file)) != -1) {
+                throw new IllegalStateException("Base changed during delta test: " + file);
+            }
+        }
         int number = 0;
-        for (String stage : new String[]{"initial", "restored"}) {
+        for (String stage : new String[]{"initial", "restored", "before-delta", "restored-delta"}) {
             X509CRL list;
             try (InputStream input = Files.newInputStream(dir.resolve(stage + ".crl"))) {
                 list = (X509CRL)cf.generateCRL(input);
@@ -77,6 +91,22 @@ public final class VerifyCaSignerBinding {
                     || CRLNumber.getInstance(extension.getParsedValue()).getCRLNumber().intValueExact() != ++number) {
                 throw new IllegalStateException("Unexpected issuer or list sequence");
             }
+            var indicator = new X509CRLHolder(list.getEncoded()).getExtension(Extension.deltaCRLIndicator);
+            if (number <= 2) {
+                if (indicator != null) throw new IllegalStateException("Unexpected delta in complete list");
+            } else if (indicator == null || !indicator.isCritical()
+                    || !org.bouncycastle.asn1.ASN1Integer.getInstance(indicator.getParsedValue())
+                            .getValue().equals(java.math.BigInteger.TWO)) {
+                throw new IllegalStateException("Expected critical delta based on complete list 2");
+            }
+            for (int index = 0; index < leaves.size(); ++index) {
+                var entry = list.getRevokedCertificate(leaves.get(index));
+                boolean expected = number >= 3 + index;
+                if (expected != (entry != null) || (entry != null
+                        && entry.getRevocationReason() != java.security.cert.CRLReason.KEY_COMPROMISE)) {
+                    throw new IllegalStateException("Wrong revocation state for leaf " + index + " at " + stage);
+                }
+            }
             try {
                 list.verify(other, bc);
                 throw new IllegalStateException("Alternate key verified CRL");
@@ -84,6 +114,6 @@ public final class VerifyCaSignerBinding {
                 // A failed publication must not consume a list number.
             }
         }
-        System.out.println("Both requests, leaves and lists verified. Rejected alternate key. CRL sequence 1, 1, 2.");
+        System.out.println("Both requests, leaves and lists verified. Rejected alternate key. Complete sequence 1, 1, 2 and delta sequence 3, 3, 4 with base 2.");
     }
 }
