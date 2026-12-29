@@ -729,3 +729,21 @@ and leaf under their own anchor, then requires BC PKIX to reject the foreign
 CRL under the original anchor even with the genuine link present.
 
     java -Dorg.bouncycastle.ozmst.algorithm2.config=synthetic-profiles.properties -cp "<provider-classpath>" VerifyRotationRevocation.java RESULTS_DIRECTORY --linked UNRELATED_DIRECTORY
+
+## Offline issuer and rollover checks
+
+Run from this directory using the synthetic provider bundle with the BC Java
+fork's main provider classes from 74c8906 (CertPathValidatorUtilities,
+ReasonsMask and RFC3280CertPathUtilities). Use a separate output directory
+and put that directory first in RUN_CP followed by the provider classpath.
+
+    javac -cp PROVIDER_CP -d OUTPUT NamedInterop.java PkixExplicitInterop.java PkixPolicyValidator.java
+    java -cp RUN_CP NamedInterop multi-cases.vec issuer-controls.vec --issuer-controls
+    java -cp RUN_CP NamedInterop multi-cases.vec named-lists.vec
+
+The runner pins one anchor and checks the supporting signers at a fixed
+historical time. The 240 issuer checks distinguish malformed lists from
+revocation and valid paths. The 820 rollover checks exercise named direct
+and delegated lists. Both use offline evidence through PkixPolicyValidator.
+These commands exercise the profile adapter. They do not deploy a server
+or enable an online distribution point.
