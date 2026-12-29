@@ -40,6 +40,33 @@ function Enroll([string]$leaf,[string]$user,[string]$subject,[string]$output,[sw
     } elseif($status){throw 'Control leaf issuance failed'}
 }
 
+function Export-Public([string]$file) {
+    docker exec $en cat "/tmp/fixture/$file" > "$d\$file"
+    if($LASTEXITCODE -or !(Get-Item "$d\$file").Length){throw "Missing public artifact $file"}
+}
+
+function Check-Distribution([string]$file,[int]$number,[switch]$Delta) {
+    Export-Public $file
+    $suffix=if($Delta){'&delta='}else{''}
+    foreach($query in @($suffix,("&crlnumber=$number"+$suffix))){
+        # The self-signed endpoint is reachable only on the isolated container loopback.
+        $status=docker exec $en curl -ksS --max-time 12 -o /tmp/fixture/public-response.der -w '%{http_code}' "$base$query"
+        if($LASTEXITCODE -or $status -ne '200'){throw "Distribution failed for $file $query (HTTP $status)"}
+        docker exec $en cat /tmp/fixture/public-response.der > "$d\response.der"
+        if($LASTEXITCODE -or [IO.File]::ReadAllBytes("$d\response.der").Length -eq 0 -or
+           (Get-FileHash "$d\response.der").Hash -ne (Get-FileHash "$d\$file").Hash){
+            throw "Different HTTP and CLI evidence for $file $query"
+        }
+    }
+    "Latest and numbered HTTP responses match $file (list $number)"
+}
+
+function Check-Missing([int]$number) {
+    $status=docker exec $en curl -ksS --max-time 12 -o /dev/null -w '%{http_code}:%{size_download}' "$base&crlnumber=$number"
+    if($LASTEXITCODE -or $status -ne '204:0'){throw "Unexpected publication for list $number ($status)"}
+    "List $number unavailable as expected (HTTP 204)"
+}
+
 function Assert-RejectedList([switch]$Delta) {
     $cmd=@('ca','createcrl','--caname','OzmstRootCA')
     if($Delta){$cmd+='-delta'}
@@ -118,7 +145,12 @@ RunCa cryptotoken create --token SyntheticAlternateB --pin $pin --autoactivate t
 RunCa cryptotoken generatekey --token SyntheticAlternateB --alias defaultKey --keyspec 2048
 RunCa cryptotoken importkeypair --token SyntheticAlternateB --alias ozmstSign --privkey-file /tmp/other/root-signing-private.pem --pubkey-file /tmp/other/root-signing-public.pem --key-algorithm 1.2.860.3.15.2.1.2.1 --key-spec 1.2.860.3.15.2.1.2.2.2.2 --auth-code $pin --privkey-pass $pin
 RunCa ca getcacert OzmstRootCA /tmp/fixture/root.pem
+Export-Public root.pem
+$index=java $option -cp $ecp VerifyCaSignerBinding $d --issuer-index
+if($LASTEXITCODE -or $index -notmatch '^[A-Za-z0-9+/]{27}=$'){throw 'Invalid issuer lookup index'}
+$base='https://localhost:8443/ejbca/publicweb/crls/search.cgi?iHash='+[Uri]::EscapeDataString($index)
 RunCa ca getcrl OzmstRootCA /tmp/fixture/initial.crl
+Check-Distribution initial.crl 1
 Enroll root OzmstRootEndEntity OzmstRootEndEntity root-leaf.pem
 'Baseline issuance passed'
 RunCa ca changecatoken --caname OzmstRootCA --cryptotoken SyntheticAlternateB --execute
@@ -126,31 +158,37 @@ Enroll delta OzmstDeltaLeaf OzmstDeltaLeaf wrong.pem -Negative
 'Alternate signing key rejected for certificate'
 Assert-RejectedList
 RunCa ca getcrl OzmstRootCA /tmp/fixture/during.crl
+Check-Distribution during.crl 1
+Check-Missing 2
 RunCa ca changecatoken --caname OzmstRootCA --cryptotoken OzmstRootToken --execute
 Enroll delta RestoredTestLeaf OzmstDeltaLeaf restored-leaf.pem
 RunCa ca createcrl --caname OzmstRootCA
 RunCa ca getcrl OzmstRootCA /tmp/fixture/restored.crl
+Check-Distribution restored.crl 2
 
 # Establish signed evidence before testing a second, delta-only failure.
 RunCa ca editca OzmstRootCA deltaCRLPeriod 3600000
 RunCa ra revokeendentity --username OzmstRootEndEntity -r 1
 RunCa ca createcrl --caname OzmstRootCA -delta
 RunCa ca getcrl OzmstRootCA /tmp/fixture/before-delta.crl -delta
+Check-Distribution before-delta.crl 3 -Delta
 RunCa ra revokeendentity --username RestoredTestLeaf -r 1
 RunCa ca changecatoken --caname OzmstRootCA --cryptotoken SyntheticAlternateB --execute
 Assert-RejectedList -Delta
 RunCa ca getcrl OzmstRootCA /tmp/fixture/during-delta.crl -delta
+Check-Distribution during-delta.crl 3 -Delta
 RunCa ca getcrl OzmstRootCA /tmp/fixture/during-base.crl
+Check-Distribution during-base.crl 2
+Check-Missing 4
 RunCa ca changecatoken --caname OzmstRootCA --cryptotoken OzmstRootToken --execute
 RunCa ca createcrl --caname OzmstRootCA -delta
 RunCa ca getcrl OzmstRootCA /tmp/fixture/restored-delta.crl -delta
+Check-Distribution restored-delta.crl 4 -Delta
 RunCa ca getcrl OzmstRootCA /tmp/fixture/final-base.crl
+Check-Distribution final-base.crl 2
 Copy-Item "$other\root-signing-public.pem" "$d\alternate.pem"
-foreach($file in 'root.pem','root-leaf.pem','restored-leaf.pem','initial.crl','during.crl','restored.crl',
-        'before-delta.crl','during-delta.crl','restored-delta.crl','during-base.crl','final-base.crl'){
-    docker exec $en cat "/tmp/fixture/$file" > "$d\$file"
-    if($LASTEXITCODE){throw "Missing public artifact $file"}
-}
+Export-Public root-leaf.pem
+Export-Public restored-leaf.pem
 java $option -cp $ecp VerifyCaSignerBinding $d
 if($LASTEXITCODE){throw 'Independent exported evidence checks failed'}
 } finally {

@@ -819,4 +819,12 @@ delta must remain byte-identical to list 3. After restoring the CA token,
 delta 4 must contain both revocations and the complete list must remain
 byte-identical to list 2. The verifier checks both signer keys, the
 critical base indicator, the two distinct serials and both reason codes.
-The evidence comes from the deployed CLI's latest-list queries.
+The script compares the deployed CLI exports with both the latest and
+numbered CRL Store HTTP responses before, during and after each mismatch.
+List 2 must be absent during the complete-list rejection and list 4 during
+the delta rejection. Each missing-number request must return HTTP 204
+with an empty body. Each successful HTTP response must match its signed
+CLI export by SHA-256. There are 16 positive responses and two absence
+checks, with no retry of individual decisions. Requests stay on the
+isolated container loopback. SHA-1 is used only for the servlet issuer
+lookup index. The verifier authenticates the lists with the CA key.

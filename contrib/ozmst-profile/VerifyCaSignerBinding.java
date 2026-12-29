@@ -35,6 +35,13 @@ public final class VerifyCaSignerBinding {
         }
         ca.verify(ca.getPublicKey(), bc);
         String algorithm = "1.2.860.3.15.2.1.2.2.2.2";
+        if (args.length == 2 && "--issuer-index".equals(args[1])) {
+            // RFC 4387 issuer lookup only. List authentication uses the CA key.
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-1")
+                    .digest(ca.getSubjectX500Principal().getEncoded());
+            System.out.println(java.util.Base64.getEncoder().encodeToString(digest));
+            return;
+        }
         var other = new JcaPEMKeyConverter().setProvider(bc).getPublicKey(
                 SubjectPublicKeyInfo.getInstance(pem(dir.resolve("alternate.pem"))));
         if (ca.getBasicConstraints() < 0 || !algorithm.equals(ca.getSigAlgOID())
