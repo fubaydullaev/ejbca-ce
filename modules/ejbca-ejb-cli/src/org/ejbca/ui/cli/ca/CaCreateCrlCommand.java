@@ -78,7 +78,7 @@ public class CaCreateCrlCommand extends BaseCaAdminCommand {
         }
         
         if (caName == null) {
-            createCRL(null, deltaCrl, udate);
+            return createCRLWithResult(null, deltaCrl, udate) ? CommandResult.SUCCESS : CommandResult.FUNCTIONAL_FAILURE;
         } else {
             CryptoProviderTools.installBCProvider();
             // createCRL prints info about crl generation
@@ -87,13 +87,13 @@ public class CaCreateCrlCommand extends BaseCaAdminCommand {
                 if(caInfo == null) {
                     throw new CADoesntExistsException();
                 }
-                createCRL(caInfo.getSubjectDN(), deltaCrl, udate);
+                return createCRLWithResult(caInfo.getSubjectDN(), deltaCrl, udate)
+                        ? CommandResult.SUCCESS : CommandResult.FUNCTIONAL_FAILURE;
             } catch (CADoesntExistsException e) {
                 log.error("No CA named " + caName + " exists.");
                 return CommandResult.FUNCTIONAL_FAILURE;
             }
         }
-        return CommandResult.SUCCESS;
     }
 
     @Override

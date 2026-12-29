@@ -138,6 +138,11 @@ public abstract class BaseCaAdminCommand extends EjbcaCliUserCommandBase {
     }
 
     protected void createCRL(final String issuerdn, final boolean deltaCRL, final Date validFrom) {
+        createCRLWithResult(issuerdn, deltaCRL, validFrom);
+    }
+
+    /** Preserve the legacy void entry point while reporting failures to CLI callers. */
+    protected boolean createCRLWithResult(final String issuerdn, final boolean deltaCRL, final Date validFrom) {
         log.trace(">createCRL()");
         try {
             if (issuerdn != null) {
@@ -163,8 +168,10 @@ public abstract class BaseCaAdminCommand extends EjbcaCliUserCommandBase {
             }
         } catch (Exception e) {
             log.error("Error while creating CRL for CA: " + issuerdn, e);
+            return false;
         }
-        log.trace(">createCRL()");
+        log.trace("<createCRL()");
+        return true;
     }
 
     protected CAInfo getCAInfo(final AuthenticationToken authenticationToken, final String caName) {

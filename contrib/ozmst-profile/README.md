@@ -786,3 +786,27 @@ path must validate with list 2 alone and fail for revocation with lists
 2 and 3 combined. Both entries must state key compromise. The two
 certificates must have distinct serials and the same issuer. The PKIX
 decisions run locally with the explicit provider after retrieval.
+
+### Signing key replacement in an isolated CA
+
+Use a full fork checkout including the EJBCA CLI CA package, PowerShell
+7.4+, Java 21 and the pinned local CE image used by test-stock-deployment.ps1.
+The provider directory contains the three synthetic BC jars and
+synthetic-profiles.properties. Supply the application patches described
+above (cesecore-common.jar, cesecore-x509ca.jar, ejbca-ejb-cli.jar) and
+the extracted EAR and CLI library directories. The script compiles the
+two CLI classes from the checkout into a temporary copy of the CLI jar.
+
+    ./test-ca-binding.ps1 -ProviderDir PROVIDER -PatchedDir PATCHES -EarLib EAR_LIB -CliLib CLI_LIB
+
+The test creates a fresh network-disabled container and two disposable
+software tokens. Both tokens have an ozmstSign alias with the same explicit
+profile and different public points. The CA certificate stays fixed.
+The initial token must issue a valid leaf. Moving the CA reference to the
+second token must reject issuance and CRL creation. The CRL command must
+signal failure to the caller even when the server logs the exception.
+The downloaded list must remain byte-identical. Restoring the original
+token must issue the previously rejected CSR under a fresh test enrollment
+and create list 2. The offline verifier checks both requests, leaf keys,
+issuers, signature OIDs, signature validity and the list sequence 1, 1, 2.
+The fixture keys are local and ephemeral. This is software-token evidence.
