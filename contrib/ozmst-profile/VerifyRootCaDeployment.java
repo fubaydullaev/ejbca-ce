@@ -44,6 +44,19 @@ public final class VerifyRootCaDeployment {
         CertPathValidator.getInstance("PKIX", provider).validate(path, options);
     }
 
+    private static void requireRevocation(BouncyCastleProvider provider, CertificateFactory factory,
+            X509Certificate root, X509Certificate leaf, boolean deltas, X509CRL... lists) throws Exception {
+        try {
+            validate(provider, factory, root, leaf, deltas, lists);
+            throw new IllegalStateException("Path with revoked leaf accepted");
+        } catch (CertPathValidatorException expected) {
+            check(expected.getIndex() == 0 &&
+                    (expected.getReason() == CertPathValidatorException.BasicReason.REVOKED ||
+                     String.valueOf(expected.getMessage()).startsWith("Certificate revocation after ")),
+                    "Unexpected path failure: " + expected);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path results = Paths.get(args[0]);
         BouncyCastleProvider provider = new BouncyCastleProvider();
@@ -84,14 +97,7 @@ public final class VerifyRootCaDeployment {
         X509CRLEntry entry = revoked.getRevokedCertificate(leaf);
         check(entry != null && entry.getRevocationReason() == CRLReason.KEY_COMPROMISE, "Updated CRL lacks the leaf revocation reason");
         validate(provider, factory, root, leaf, false, initial);
-        try {
-            validate(provider, factory, root, leaf, false, revoked);
-            throw new IllegalStateException("Path with revoked leaf accepted");
-        } catch (CertPathValidatorException expected) {
-            check(expected.getReason() == CertPathValidatorException.BasicReason.REVOKED
-                    || expected.getMessage().toLowerCase(java.util.Locale.ROOT).contains("revoked"),
-                    "Path failed for an unexpected reason: " + expected);
-        }
+        requireRevocation(provider, factory, root, leaf, false, revoked);
         System.out.println("OZmSt root, issued leaf, CSR, both CRL signatures and PKIX accept/revoke verified");
         if (Files.isRegularFile(results.resolve("ozmst-delta.crl"))) {
             X509Certificate deltaLeaf = certificate(factory, results.resolve("ozmst-delta-leaf.pem"));
@@ -100,17 +106,16 @@ public final class VerifyRootCaDeployment {
             X509CRL delta = crl(factory, results.resolve("ozmst-delta.crl"));
             base.verify(root.getPublicKey(), provider);
             delta.verify(root.getPublicKey(), provider);
-            check(base.getRevokedCertificate(deltaLeaf) == null && delta.getRevokedCertificate(deltaLeaf) != null,
-                    "Delta revocation is absent or was already in the complete CRL");
+            check(!deltaLeaf.getSerialNumber().equals(leaf.getSerialNumber())
+                    && deltaLeaf.getIssuerX500Principal().equals(root.getSubjectX500Principal())
+                    && SIGNATURE.equals(deltaLeaf.getSigAlgOID()), "Expected a distinct second leaf from this CA");
+            X509CRLEntry update = delta.getRevokedCertificate(deltaLeaf);
+            check(base.getRevokedCertificate(deltaLeaf) == null && update != null
+                    && update.getRevocationReason() == CRLReason.KEY_COMPROMISE,
+                    "Expected a new key-compromise entry in the delta");
             validate(provider, factory, root, deltaLeaf, false, base);
-            try {
-                validate(provider, factory, root, deltaLeaf, true, base, delta);
-                throw new IllegalStateException("Path with delta-revoked leaf accepted");
-            } catch (CertPathValidatorException expected) {
-                check(expected.getReason() == CertPathValidatorException.BasicReason.REVOKED
-                        || expected.getMessage().toLowerCase(java.util.Locale.ROOT).contains("revoked"),
-                        "Delta path failed for an unexpected reason: " + expected);
-            }
+            requireRevocation(provider, factory, root, deltaLeaf, true, base, delta);
+            requireRevocation(provider, factory, root, leaf, true, base, delta);
             System.out.println("Signed complete-plus-delta CRL path rejected the second leaf only after applying the delta");
         }
     }

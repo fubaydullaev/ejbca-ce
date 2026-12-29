@@ -3,7 +3,8 @@
 #Requires -Version 7.4
 param([Parameter(Mandatory)][string]$Container,
       [Parameter(Mandatory)][string]$PublicDir,
-      [Parameter(Mandatory)][string]$ProviderDir)
+      [Parameter(Mandatory)][string]$ProviderDir,
+      [switch]$CheckRevocation)
 $ErrorActionPreference='Stop'
 $network=docker inspect --format '{{.HostConfig.NetworkMode}}' $Container
 if($LASTEXITCODE -or $network -ne 'none'){throw 'Expected a network-isolated test instance'}
@@ -39,10 +40,30 @@ try {
             if($status -ne '200' -or (Get-FileHash "$tmp\response.der").Hash -ne (Get-FileHash "$dir\$file").Hash){
                 throw "Unexpected list for $query ($status)"
             }
+            if($CheckRevocation){
+                # Use the actual downloaded responses as PKIX inputs.
+                $name=switch($file){
+                    'initial.crl' {'ozmst-initial.crl'}
+                    'complete.crl' {'ozmst-revoked.crl'}
+                    'delta.crl' {'ozmst-delta.crl'}
+                }
+                Copy-Item "$tmp\response.der" "$tmp\$name"
+            }
         }elseif($status -ne '204' -or (Get-Item "$tmp\response.der").Length -ne 0){
             throw 'Missing number must return an empty HTTP 204'
         }
         "HTTP $status $query $file"
+    }
+    if($CheckRevocation){
+        Copy-Item "$dir\root.pem" "$tmp\ozmst-root-ca.pem"
+        Copy-Item "$dir\root-leaf.pem" "$tmp\ozmst-root-leaf.pem"
+        Copy-Item "$dir\delta-leaf.pem" "$tmp\ozmst-delta-leaf.pem"
+        Copy-Item "$dir\root-leaf-request.csr" $tmp
+        Copy-Item "$tmp\ozmst-revoked.crl" "$tmp\ozmst-delta-base.crl"
+        javac -proc:none -cp $cp -d $tmp "$PSScriptRoot\VerifyRootCaDeployment.java"
+        if($LASTEXITCODE){throw 'Revocation verifier compilation failed'}
+        java "-Dorg.bouncycastle.ozmst.algorithm2.config=$bundle\synthetic-profiles.properties" -cp $cp VerifyRootCaDeployment $tmp
+        if($LASTEXITCODE){throw 'HTTP revocation verification failed'}
     }
 } finally {
     if($destination){docker exec $Container rm -f $destination | Out-Null}

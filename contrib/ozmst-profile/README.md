@@ -768,3 +768,21 @@ queries must match byte for byte. Missing number 99 must give an empty
 204 response. The test uses a self-signed TLS endpoint on container
 loopback with Docker network mode none. It tests distribution, while
 VerifyRootCaDeployment checks leaf status and revocation reasons.
+
+### Checking leaf status from servlet responses
+
+For a fresh synthetic root retain list 1. Enable delta issuance, issue
+both test leaves, revoke the first for key compromise and generate full
+list 2. Revoke the second for key compromise and generate delta 3. Add
+root-leaf.pem, delta-leaf.pem and root-leaf-request.csr to the four public
+exports above. Run while the fixture certificates and latest lists are valid.
+
+    ./test-crlstore.ps1 -Container TEST_CONTAINER -PublicDir EVIDENCE -ProviderDir PROVIDER -CheckRevocation
+
+The additional check uses the DER response bodies fetched over HTTP.
+It validates the first path with list 1, requires revocation with list 2
+and verifies the first revocation persists with the delta. The second
+path must validate with list 2 alone and fail for revocation with lists
+2 and 3 combined. Both entries must state key compromise. The two
+certificates must have distinct serials and the same issuer. The PKIX
+decisions run locally with the explicit provider after retrieval.
